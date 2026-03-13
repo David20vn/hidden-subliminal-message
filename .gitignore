@@ -1,0 +1,21 @@
+# Audio files
+*.wav
+
+# Large generated outputs
+mezcla_modulada.wav
+voz_recuperada.wav
+
+# Python cache
+__pycache__/
+*.pyc
+
+# Virtual environments
+venv/
+.env/
+
+# OS files
+.DS_Store
+Thumbs.db
+
+# Jupyter
+.ipynb_checkpoints/
