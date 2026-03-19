@@ -19,12 +19,6 @@ Librerías usadas:
  - matplotlib
  - soundfile
 
-Ejemplo de uso:
- python modular_y_ocultar_voz.py --song cancion.wav --voice voz.wav --fc 8000 --voice_gain 0.03
-
-Autor: Asistente (ejemplo educativo)
-Fecha: 2026
-
 NOTAS IMPORTANTES:
  - El método usado aquí es DSB-SC (Double-SideBand Suppressed-Carrier).
    Para recuperar la voz se realiza demodulación coherente (multiplicar por la misma portadora)
@@ -96,27 +90,38 @@ def plot_time(sig_list, sr, titles, samples_plot=2000):
         ax.grid(True)
     plt.tight_layout()
 
-def plot_spectra(freqs_list, mags_list, titles, sr, show_db=True, xlimit=None):
+def plot_spectra(freqs_list, mags_list, titles, sr, show_db=True, xlimit=None): 
     """Dibuja varios espectros (en dB o lineal)."""
     n = len(freqs_list)
-    plt.figure(figsize=(12, 3 * n))
+
+    # aumentamos la altura total de la figura
+    plt.figure(figsize=(12, 4 * n))
+
     for i in range(n):
         freqs = freqs_list[i]
         mag = mags_list[i]
+
         ax = plt.subplot(n, 1, i + 1)
+
         if show_db:
             ax.plot(freqs, 20 * np.log10(mag + 1e-12))
             ax.set_ylabel("Magnitud (dB)")
         else:
             ax.plot(freqs, mag)
             ax.set_ylabel("Magnitud")
+
         ax.set_title(titles[i])
         ax.set_xlabel("Frecuencia (Hz)")
         ax.grid(True)
+
         if xlimit is None:
             ax.set_xlim(0, sr/2)
         else:
             ax.set_xlim(0, xlimit)
+
+    # ← AQUÍ está la clave: separación vertical entre espectros
+    plt.subplots_adjust(hspace=2)
+
     plt.tight_layout()
 
 # -------------------------
@@ -171,22 +176,22 @@ def main():
     parser.add_argument('--show_time', action='store_true', help='Mostrar también señales en dominio del tiempo.')
     args = parser.parse_args()
 
-    # Lectura
+    # Paso 1: lectura de los archivos de audio.
     print("Leyendo archivos...")
     song, sr_song = sf.read(args.song)
     voice, sr_voice = sf.read(args.voice)
 
-    # Mono
+    # Paso 2: conversión a mono para simplificar el procesamiento.
     song = to_mono(song.astype(np.float64))
     voice = to_mono(voice.astype(np.float64))
 
-    # Si tasas distintas, re-muestrear la voz a sr_song (dejamos la canción como referencia)
+    # Paso 3: igualar la frecuencia de muestreo de ambas señales.
     if sr_song != sr_voice:
         print(f"Resampleando voz de {sr_voice} Hz a {sr_song} Hz...")
         voice = resample_if_needed(voice, sr_voice, sr_song)
     sr = sr_song
 
-    # Chequeo de fc vs Nyquist: necesitamos fc + voice_bw < sr/2
+    # Paso 4: verificar que la portadora no cause aliasing.
     max_allowed_fc = 0.5 * sr - args.voice_bw - 100  # margen de 100Hz
     if args.fc > max_allowed_fc:
         print(f"Advertencia: fc={args.fc} Hz es muy alta para sr={sr} Hz con bw={args.voice_bw} Hz.")
@@ -195,75 +200,80 @@ def main():
     else:
         fc = args.fc
 
-    # Ajustar longitudes
+    # Paso 5: ajustar las longitudes de ambas señales.
     maxlen = max(song.shape[0], voice.shape[0])
     song = pad_or_trim(song, maxlen)
     voice = pad_or_trim(voice, maxlen)
 
-    # Normalizar por separado
+    # Paso 6: normalizar para trabajar con amplitudes controladas.
     song_n = normalize(song)
     voice_n = normalize(voice)
 
-    # Escalar la voz (ganancia controlable)
+    # Paso 7: aplicar una ganancia pequeña a la voz para mantenerla oculta.
     voice_scaled = voice_n * args.voice_gain
 
-    # Modular la voz
+    # Paso 8: modular la voz con la portadora elegida.
     print(f"Modulando la voz con fc = {fc:.1f} Hz (DSB-SC)...")
     voice_mod = modulate_dsb_sc(voice_scaled, sr, fc)
 
-    # Mezclar: canción + voz_modulada
+    # Paso 9: mezclar la canción con la voz modulada.
     mixed = song_n + voice_mod
     # evitar clipping: escalar si es necesario
     peak = np.max(np.abs(mixed))
     if peak > 1.0:
         mixed = mixed / peak
 
-    # Guardar mezcla
+    # Paso 10: guardar el archivo de la mezcla final.
     print(f"Guardando mezcla en '{args.out_mix}' ...")
     sf.write(args.out_mix, mixed.astype(np.float32), sr)
 
-    # Calcular espectros
+    # Paso 11: calcular los espectros para analizar cada señal.
     freqs_song, mag_song, fft_song = compute_spectrum(song_n, sr)
     freqs_voice, mag_voice, fft_voice = compute_spectrum(voice_n, sr)
     freqs_voice_mod, mag_voice_mod, fft_voice_mod = compute_spectrum(voice_mod, sr)
     freqs_mixed, mag_mixed, fft_mixed = compute_spectrum(mixed, sr)
 
-    # Mostrar gráficos (tiempo + espectros)
-    titles_time = ['Canción (fragmento)', 'Voz original (fragmento)', 'Voz modulada (fragmento)', 'Mezcla (fragmento)']
-    if args.show_time:
-        # Mostrar fragmentos en tiempo (primeros 2000 muestras o menos)
-        plot_time([song_n, voice_scaled, voice_mod, mixed], sr, titles_time, samples_plot=min(2000, mixed.shape[0]))
-
-    # Espectros: mostrar voz, voz modulada, canción, mezcla
+    # Paso 13: mostrar los espectros de frecuencia.
+        # Figura 1 → espectros relacionados con la voz
     plot_spectra(
-        [freqs_voice, freqs_voice_mod, freqs_song, freqs_mixed],
-        [mag_voice, mag_voice_mod, mag_song, mag_mixed],
-        ['Espectro - Voz original', f'Espectro - Voz modulada (fc={fc:.1f} Hz)', 'Espectro - Canción', 'Espectro - Mezcla'],
+        [freqs_voice, freqs_voice_mod],
+        [mag_voice, mag_voice_mod],
+        ['Espectro - Voz original', f'Espectro - Voz modulada (fc={fc:.1f} Hz)'],
         sr,
         show_db=True,
-        xlimit=min(sr/2, fc + args.voice_bw * 1.5)  # foco inicial en región relevante
+        xlimit=min(sr/2, fc + args.voice_bw * 1.5)
     )
 
-    # -------------------------
-    # Recuperación de la voz
-    # -------------------------
+        # Figura 2 → espectros relacionados con la mezcla
+    plot_spectra(
+        [freqs_song, freqs_mixed],
+        [mag_song, mag_mixed],
+        ['Espectro - Canción', 'Espectro - Mezcla'],
+        sr,
+        show_db=True,
+        xlimit=min(sr/2, fc + args.voice_bw * 1.5)
+    )
+    
+
+    # Paso 14: recuperar la voz mediante demodulación y filtrado.
     # Demodulación coherente (multiplicar por la misma portadora)
     # Luego filtro pasa-bajos con cutoff = voice_bw/2 or voice_bw (usamos voice_bw)
     lpf_cutoff = args.voice_bw  # ejemplo: si voice_bw=4000 Hz, usamos cutoff 4000 Hz
     print(f"Demodulando coherentemente y aplicando LPF con cutoff {lpf_cutoff} Hz...")
     recovered, multiplied = demodulate_coherent(mixed, sr, fc, lpf_cutoff_hz=lpf_cutoff, lpf_order=6)
-    # Normalizar recovered para guardar
+
+    # Paso 15: normalizar la señal recuperada para guardarla correctamente.
     recovered_n = normalize(recovered)
 
-    # Guardar voz recuperada
+    # Paso 16: guardar el audio recuperado.
     print(f"Guardando voz recuperada en '{args.out_recovered}' ...")
     sf.write(args.out_recovered, recovered_n.astype(np.float32), sr)
 
-    # Espectro de la señal multiplicada y de la recuperada
+    # Paso 17: analizar el espectro de la señal demodulada y de la voz recuperada.
     freqs_mult, mag_mult, fft_mult = compute_spectrum(multiplied, sr)
     freqs_rec, mag_rec, fft_rec = compute_spectrum(recovered_n, sr)
 
-    # Mostrar espectros de multiplicado y recuperado
+    # Paso 18: mostrar el efecto del demodulado y del filtrado.
     plot_spectra(
         [freqs_mult, freqs_rec],
         [mag_mult, mag_rec],
